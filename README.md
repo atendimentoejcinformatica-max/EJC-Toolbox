@@ -4,7 +4,7 @@ Caixa de ferramentas gratuita para **Windows 10 e Windows 11**, do canal **EJC I
 
 Num programa só: instalar vários programas de uma vez, ajustes de privacidade e desempenho, controle do Windows Update, remoção dos apps que vêm de fábrica e criação de um Windows 11 personalizado a partir da ISO oficial da Microsoft.
 
-> Versão 1.0, **ainda em teste**. Use primeiro numa máquina de testes (veja "Como testar" abaixo).
+> Versão 1.1, **ainda em teste**. Use primeiro numa máquina de testes (veja "Como testar" abaixo).
 
 ## Como abrir
 

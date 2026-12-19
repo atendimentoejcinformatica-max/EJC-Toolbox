@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("EJC INFORMÁTICA")]
 [assembly: AssemblyProduct("EJC Toolbox")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 EJC INFORMÁTICA")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Program
 {
@@ -23,7 +23,7 @@ static class Program
     {
         try
         {
-            string pasta = Path.Combine(Path.GetTempPath(), "EJC-Toolbox-1.0");
+            string pasta = Path.Combine(Path.GetTempPath(), "EJC-Toolbox-1.1");
             Assembly asm = Assembly.GetExecutingAssembly();
             foreach (string nome in asm.GetManifestResourceNames())
             {

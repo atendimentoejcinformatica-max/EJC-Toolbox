@@ -14,7 +14,7 @@ param(
     [string]$Captura
 )
 
-$Versao = '1.0'
+$Versao = '1.1'
 $Raiz = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Captura) {
     $Teste = $true
@@ -390,14 +390,30 @@ Write-Log "EJC Toolbox $Versao - $($Info.Nome) $($Info.Edicao) $($Info.Versao) (
             <Border Style="{StaticResource Cartao}">
               <StackPanel>
                 <TextBlock Style="{StaticResource Secao}" Text="3. Personalizar"/>
-                <CheckBox x:Name="chkIsoApps" IsChecked="True" Margin="0,0,0,10">
-                  <StackPanel><TextBlock Text="Tirar os apps de fábrica, igual a este PC" FontWeight="SemiBold"/>
-                  <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Text="Saem da ISO os apps que você já removeu deste PC e os que estiverem marcados na aba Remover apps. A Microsoft Store e o Instalador de Aplicativo (winget) ficam sempre, para dar para baixar de novo qualquer app."/></StackPanel>
-                </CheckBox>
-                <CheckBox x:Name="chkIsoProgramas" IsChecked="True" Margin="0,0,0,10">
-                  <StackPanel><TextBlock Text="Instalar os meus programas no primeiro login" FontWeight="SemiBold"/>
-                  <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Text="Os programas com a etiqueta INSTALADO e os marcados na aba Instalar programas são instalados pelo winget logo depois do primeiro login no Windows novo. Precisa de internet nessa hora."/></StackPanel>
-                </CheckBox>
+                <TextBlock Text="Apps do Windows que saem da ISO" FontWeight="SemiBold" FontSize="14"/>
+                <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Margin="0,2,0,8" Text="Marque o que deve sair. Vem pré-marcado igual a este PC (o que você já removeu daqui), mas você pode mudar qualquer item. Se um app marcado não existir na ISO, ele é ignorado. A Microsoft Store, o Instalador de Aplicativo (winget), as bibliotecas deles, Bloco de Notas, Paint, Calculadora, Fotos, Captura e Segurança do Windows ficam sempre e não aparecem aqui."/>
+                <WrapPanel Margin="0,0,0,8">
+                  <Button x:Name="btnIsoAppsPC" Style="{StaticResource BotaoContorno}" Content="Igual a este PC"/>
+                  <Button x:Name="btnIsoAppsRec" Style="{StaticResource BotaoContorno}" Content="Só os recomendados"/>
+                  <Button x:Name="btnIsoAppsTodos" Style="{StaticResource BotaoContorno}" Content="Marcar todos"/>
+                  <Button x:Name="btnIsoAppsNenhum" Style="{StaticResource BotaoContorno}" Content="Desmarcar todos"/>
+                  <TextBlock x:Name="txtIsoContaApps" VerticalAlignment="Center" Foreground="#37B4FF" Margin="8,0,0,0"/>
+                </WrapPanel>
+                <Border BorderBrush="#1E3A66" BorderThickness="1" CornerRadius="4" Padding="10,8,4,0" Margin="0,0,0,14">
+                  <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto"><WrapPanel x:Name="wrapIsoApps"/></ScrollViewer>
+                </Border>
+
+                <TextBlock Text="Programas instalados pelo winget no primeiro login" FontWeight="SemiBold" FontSize="14"/>
+                <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Margin="0,2,0,8" Text="Marque o que deve ser instalado logo depois do primeiro login no Windows novo (precisa de internet nessa hora). Vem pré-marcado com os programas instalados neste PC e os marcados na aba Instalar programas, mas você pode mudar qualquer item."/>
+                <WrapPanel Margin="0,0,0,8">
+                  <Button x:Name="btnIsoProgsPC" Style="{StaticResource BotaoContorno}" Content="Igual a este PC"/>
+                  <Button x:Name="btnIsoProgsNenhum" Style="{StaticResource BotaoContorno}" Content="Desmarcar todos"/>
+                  <TextBlock x:Name="txtIsoContaProgs" VerticalAlignment="Center" Foreground="#37B4FF" Margin="8,0,0,0"/>
+                </WrapPanel>
+                <Border BorderBrush="#1E3A66" BorderThickness="1" CornerRadius="4" Padding="10,8,4,0" Margin="0,0,0,14">
+                  <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto"><WrapPanel x:Name="wrapIsoProgs"/></ScrollViewer>
+                </Border>
+
                 <CheckBox x:Name="chkIsoTweaks" IsChecked="True" Margin="0,0,0,10">
                   <StackPanel><TextBlock Text="Já vir com os tweaks recomendados" FontWeight="SemiBold"/>
                   <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Text="Telemetria reduzida, sem propagandas, sem Bing na pesquisa, sem Copilot, extensões de arquivo visíveis e outros."/></StackPanel>
@@ -678,6 +694,7 @@ function Update-Instalados {
         foreach ($x in $script:ChecksProg) {
             $x.Etiqueta.Visibility = if ($ids -contains $x.Item.Id) { 'Visible' } else { 'Collapsed' }
         }
+        if (-not $script:IsoProgsMexido) { Set-IsoProgsIgualPC }
     }
 }
 
@@ -873,6 +890,7 @@ function Update-Apps {
         if ($erro) { Show-ErroApps $erro; return }
         $script:AppsDestePC = @($res | Where-Object { $_ -and $_.Padrao })
         Show-Apps $script:AppsDestePC
+        if (-not $script:IsoAppsMexido) { Set-IsoAppsIgualPC -Automatico }
     }
 }
 function Show-ErroApps([string]$Erro) {
@@ -953,6 +971,60 @@ function Update-Pendrives {
 }
 $ui.btnUsbAtualizar.Add_Click({ Update-Pendrives })
 
+# ---- Listas de escolha do passo 3 (apps que saem e programas do primeiro login) ----
+$script:IsoApps = New-Object System.Collections.Generic.List[object]
+$script:IsoProgs = New-Object System.Collections.Generic.List[object]
+$script:IsoAppsMexido = $false; $script:IsoProgsMexido = $false; $script:IsoAplicando = $true   # depois que você mexe, a sugestão automática não muda mais nada
+function Update-ContaIso {
+    $ui.txtIsoContaApps.Text = '{0} de {1} marcados' -f @($script:IsoApps | Where-Object { $_.Check.IsChecked }).Count, $script:IsoApps.Count
+    $ui.txtIsoContaProgs.Text = '{0} marcado(s)' -f @($script:IsoProgs | Where-Object { $_.Check.IsChecked }).Count
+}
+foreach ($a in ($script:AppsFabrica | Where-Object { -not (Test-AppProtegido $_.Padrao) } | Sort-Object @{ e = { -not $_.Rec } }, Nome)) {
+    $c = New-ItemMarcavel $a $a.Nome $a.Desc
+    $c.Width = 250; $c.Margin = '0,0,14,10'; $c.IsChecked = [bool]$a.Rec
+    $c.Add_Checked({ if (-not $script:IsoAplicando) { $script:IsoAppsMexido = $true }; Update-ContaIso })
+    $c.Add_Unchecked({ if (-not $script:IsoAplicando) { $script:IsoAppsMexido = $true }; Update-ContaIso })
+    [void]$ui.wrapIsoApps.Children.Add($c)
+    $script:IsoApps.Add([pscustomobject]@{ App = $a; Check = $c })
+}
+foreach ($p in $script:Catalogo) {
+    $c = New-ItemMarcavel $p $p.Nome $p.Cat
+    $c.Width = 250; $c.Margin = '0,0,14,10'
+    $c.Add_Checked({ if (-not $script:IsoAplicando) { $script:IsoProgsMexido = $true }; Update-ContaIso })
+    $c.Add_Unchecked({ if (-not $script:IsoAplicando) { $script:IsoProgsMexido = $true }; Update-ContaIso })
+    [void]$ui.wrapIsoProgs.Children.Add($c)
+    $script:IsoProgs.Add([pscustomobject]@{ Item = $p; Check = $c })
+}
+# Sugestão "igual a este PC": saem os apps que já foram removidos daqui e os marcados na aba Remover apps
+function Set-IsoAppsIgualPC([switch]$Automatico) {
+    if ($null -eq $script:AppsDestePC) {
+        if (-not $Automatico) { Show-Msg 'A lista de apps deste PC ainda não carregou. Espere a aba Remover apps mostrar a lista e tente de novo.' | Out-Null }
+        return
+    }
+    $ficam = @($script:AppsDestePC | Where-Object { $_.NoUsuario } | ForEach-Object Padrao)
+    $marcados = @($script:ChecksApps | Where-Object { $_.Check.IsChecked } | ForEach-Object { $_.App.Padrao })
+    $script:IsoAplicando = $true
+    foreach ($x in $script:IsoApps) { $x.Check.IsChecked = ($x.App.Padrao -notin $ficam) -or ($x.App.Padrao -in $marcados) }
+    $script:IsoAplicando = $false
+    Update-ContaIso
+}
+# Sugestão "igual a este PC" para programas: os com a etiqueta INSTALADO e os marcados na aba Instalar programas
+function Set-IsoProgsIgualPC {
+    $sel = @($script:ChecksProg | Where-Object { $_.Check.IsChecked -or $_.Etiqueta.Visibility -eq 'Visible' } | ForEach-Object { $_.Item.Id })
+    $script:IsoAplicando = $true
+    foreach ($x in $script:IsoProgs) { $x.Check.IsChecked = $x.Item.Id -in $sel }
+    $script:IsoAplicando = $false
+    Update-ContaIso
+}
+$ui.btnIsoAppsPC.Add_Click({ $script:IsoAppsMexido = $true; Set-IsoAppsIgualPC })
+$ui.btnIsoAppsRec.Add_Click({ $script:IsoAppsMexido = $true; foreach ($x in $script:IsoApps) { $x.Check.IsChecked = [bool]$x.App.Rec }; Update-ContaIso })
+$ui.btnIsoAppsTodos.Add_Click({ $script:IsoAppsMexido = $true; foreach ($x in $script:IsoApps) { $x.Check.IsChecked = $true }; Update-ContaIso })
+$ui.btnIsoAppsNenhum.Add_Click({ $script:IsoAppsMexido = $true; foreach ($x in $script:IsoApps) { $x.Check.IsChecked = $false }; Update-ContaIso })
+$ui.btnIsoProgsPC.Add_Click({ $script:IsoProgsMexido = $true; Set-IsoProgsIgualPC })
+$ui.btnIsoProgsNenhum.Add_Click({ $script:IsoProgsMexido = $true; foreach ($x in $script:IsoProgs) { $x.Check.IsChecked = $false }; Update-ContaIso })
+$script:IsoAplicando = $false
+Update-ContaIso
+
 $ui.btnIsoCriar.Add_Click({
     if (-not $script:IsoInfo) { Show-Msg 'Escolha a ISO oficial do Windows 11 primeiro (passo 1).' | Out-Null; return }
     $ed = $script:IsoInfo.Edicoes[$ui.cmbEdicao.SelectedIndex]
@@ -967,31 +1039,18 @@ $ui.btnIsoCriar.Add_Click({
         $pd = $script:Pendrives[$ui.cmbUsb.SelectedIndex]; $disco = $pd.Numero; $textoUsb = $pd.Texto
     }
     if (-not $saida -and $disco -lt 0) { Show-Msg 'Marque pelo menos uma opção no passo 4 (arquivo .iso ou pendrive).' | Out-Null; return }
-    # Apps de fábrica: saem os que já foram removidos deste PC e os marcados na aba Remover apps
-    $apps = [string[]]@(); $nomesApps = @()
-    if ($ui.chkIsoApps.IsChecked) {
-        if ($null -eq $script:AppsDestePC) { Show-Msg 'A lista de apps deste PC ainda não carregou. Abra a aba Remover apps, espere a lista aparecer e tente de novo.' | Out-Null; return }
-        $ficam = @($script:AppsDestePC | Where-Object { $_.NoUsuario } | ForEach-Object Padrao)
-        $marcados = @($script:ChecksApps | Where-Object { $_.Check.IsChecked } | ForEach-Object { $_.App.Padrao })
-        $sel = @($script:AppsFabrica | Where-Object { $_.Padrao -notin $ficam -or $_.Padrao -in $marcados })
-        $apps = [string[]]@($sel | ForEach-Object Padrao); $nomesApps = @($sel | ForEach-Object Nome)
-    }
-    # Programas: os do catálogo instalados neste PC (etiqueta INSTALADO) e os marcados
-    $progs = [string[]]@(); $nomesProgs = @()
-    if ($ui.chkIsoProgramas.IsChecked) {
-        $sel = @($script:ChecksProg | Where-Object { $_.Check.IsChecked -or $_.Etiqueta.Visibility -eq 'Visible' } | ForEach-Object Item)
-        $progs = [string[]]@($sel | ForEach-Object { '{0}|{1}|{2}' -f $_.Fonte, $_.Id, $_.Nome }); $nomesProgs = @($sel | ForEach-Object Nome)
-    }
+    # O que foi escolhido nas duas listas do passo 3
+    $selA = @($script:IsoApps | Where-Object { $_.Check.IsChecked } | ForEach-Object App)
+    $apps = [string[]]@($selA | ForEach-Object Padrao); $nomesApps = @($selA | ForEach-Object Nome)
+    $selP = @($script:IsoProgs | Where-Object { $_.Check.IsChecked } | ForEach-Object Item)
+    $progs = [string[]]@($selP | ForEach-Object { '{0}|{1}|{2}' -f $_.Fonte, $_.Id, $_.Nome }); $nomesProgs = @($selP | ForEach-Object Nome)
     $conta = if ($ui.chkIsoConta.IsChecked) { ($ui.txtConta.Text.Trim() -replace '[\\/\[\]:;|=,+*?<>"@]', '') } else { '' }
     if ($ui.chkIsoConta.IsChecked -and -not $conta) { Show-Msg 'Escreva um nome para a conta local.' | Out-Null; return }
 
     $resumo = "Edição: $($ed.Texto)"
     if ($saida) { $resumo += "`nArquivo: $saida" }
-    if ($ui.chkIsoApps.IsChecked) { $resumo += "`n`nApps que saem ($($nomesApps.Count)): $($nomesApps -join ', ')" }
-    if ($ui.chkIsoProgramas.IsChecked) {
-        $resumo += if ($nomesProgs.Count) { "`n`nProgramas instalados no primeiro login ($($nomesProgs.Count)): $($nomesProgs -join ', ')" }
-                   else { "`n`nNenhum programa: marque na aba Instalar programas os que devem ir junto." }
-    }
+    $resumo += if ($nomesApps.Count) { "`n`nApps que saem ($($nomesApps.Count)): $($nomesApps -join ', ')" } else { "`n`nApps que saem: nenhum (a ISO fica com todos)." }
+    $resumo += if ($nomesProgs.Count) { "`n`nProgramas instalados no primeiro login ($($nomesProgs.Count)): $($nomesProgs -join ', ')" } else { "`n`nProgramas no primeiro login: nenhum." }
     if ($disco -ge 0) { $resumo += "`n`nATENÇÃO: o pendrive abaixo será APAGADO por inteiro:`n$textoUsb" }
     if ((Show-Msg "Criar o Windows 11 personalizado?`n`n$resumo" 'YesNo' $(if ($disco -ge 0) { 'Warning' } else { 'Question' })) -ne 'Yes') { return }
 
