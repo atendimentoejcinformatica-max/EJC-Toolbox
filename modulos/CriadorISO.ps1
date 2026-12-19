@@ -122,7 +122,7 @@ function Write-PendriveWindows {
 
 # ---------------- Arquivo de respostas (autounattend.xml) ----------------
 function New-Autounattend {
-    param([bool]$PularRequisitos, [string]$ContaLocal)
+    param([bool]$PularRequisitos, [string]$ContaLocal, [bool]$ProgramasPrimeiroLogin = $false)
     $ns = 'xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"'
     $comp = 'publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"'
     $sb = New-Object Text.StringBuilder
@@ -155,20 +155,146 @@ function New-Autounattend {
             [void]$sb.AppendLine('    </component>')
         }
         [void]$sb.AppendLine('  </settings>')
+    }
+    if ($ContaLocal -or $ProgramasPrimeiroLogin) {
         [void]$sb.AppendLine('  <settings pass="oobeSystem">')
         foreach ($arq in 'amd64', 'arm64') {
             [void]$sb.AppendLine("    <component name=`"Microsoft-Windows-Shell-Setup`" processorArchitecture=`"$arq`" $comp>")
-            [void]$sb.AppendLine('      <OOBE><HideOnlineAccountScreens>true</HideOnlineAccountScreens></OOBE>')
-            [void]$sb.AppendLine('      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add">')
-            [void]$sb.AppendLine("        <Name>$nome</Name><DisplayName>$nome</DisplayName><Group>Administrators</Group>")
-            [void]$sb.AppendLine('        <Password><Value></Value><PlainText>true</PlainText></Password>')
-            [void]$sb.AppendLine('      </LocalAccount></LocalAccounts></UserAccounts>')
+            if ($ProgramasPrimeiroLogin) {
+                # Roda no primeiro login, como administrador. O "start" solta o script para a área de trabalho abrir sem esperar.
+                [void]$sb.AppendLine('      <FirstLogonCommands>')
+                [void]$sb.AppendLine('        <SynchronousCommand wcm:action="add"><Order>1</Order>')
+                [void]$sb.AppendLine('          <CommandLine>cmd.exe /c start "EJC Toolbox" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%WINDIR%\Setup\Scripts\EJC-Programas.ps1"</CommandLine>')
+                [void]$sb.AppendLine('          <Description>EJC Toolbox - instalar os programas escolhidos</Description>')
+                [void]$sb.AppendLine('        </SynchronousCommand>')
+                [void]$sb.AppendLine('      </FirstLogonCommands>')
+            }
+            if ($ContaLocal) {
+                $nome = [Security.SecurityElement]::Escape($ContaLocal)
+                [void]$sb.AppendLine('      <OOBE><HideOnlineAccountScreens>true</HideOnlineAccountScreens></OOBE>')
+                [void]$sb.AppendLine('      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add">')
+                [void]$sb.AppendLine("        <Name>$nome</Name><DisplayName>$nome</DisplayName><Group>Administrators</Group>")
+                [void]$sb.AppendLine('        <Password><Value></Value><PlainText>true</PlainText></Password>')
+                [void]$sb.AppendLine('      </LocalAccount></LocalAccounts></UserAccounts>')
+            }
             [void]$sb.AppendLine('    </component>')
         }
         [void]$sb.AppendLine('  </settings>')
     }
     [void]$sb.AppendLine('</unattend>')
     return $sb.ToString()
+}
+
+# ---------------- Programas instalados no primeiro login ----------------
+# Gera o script que vai dentro da imagem (C:\Windows\Setup\Scripts\EJC-Programas.ps1).
+# Cada item de $Programas é "fonte|id|nome" (ex.: "winget|Google.Chrome|Google Chrome").
+function New-ScriptProgramas {
+    param([string[]]$Programas)
+    $linhas = foreach ($p in $Programas) {
+        $f, $id, $nome = $p -split '\|', 3
+        "    ,@('{0}', '{1}', '{2}')" -f $f.Replace("'", "''"), $id.Replace("'", "''"), $nome.Replace("'", "''")
+    }
+    $lista = "`$programas = @(`r`n" + ($linhas -join "`r`n") + "`r`n)"
+    $corpo = @'
+# EJC Toolbox - instala os programas escolhidos no primeiro login depois da instalação do Windows.
+# Gerado pelo EJC Toolbox (EJC INFORMÁTICA). Usa o winget, que baixa do site oficial de cada fabricante.
+param([switch]$Simular)
+$ErrorActionPreference = 'Continue'
+try { $Host.UI.RawUI.WindowTitle = 'EJC Toolbox - instalando programas' } catch { }
+$pasta = Join-Path $env:ProgramData 'EJC-Toolbox'
+New-Item -ItemType Directory -Path $pasta -Force | Out-Null
+$log = Join-Path $pasta 'programas-primeiro-login.log'
+function Log([string]$t, [string]$cor = 'Gray') {
+    $l = '{0:dd/MM/yyyy HH:mm:ss}  {1}' -f (Get-Date), $t
+    Write-Host $t -ForegroundColor $cor
+    Add-Content -LiteralPath $log -Value $l -Encoding UTF8
+}
+
+# Precisa ser administrador (os programas são instalados para todos os usuários)
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin -and -not $Simular) {
+    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    exit
+}
+
+#LISTA#
+
+Write-Host ''
+Write-Host '  EJC Toolbox - instalando os seus programas' -ForegroundColor Cyan
+Write-Host '  Pode usar o PC normalmente. Não desligue até esta janela dizer que terminou.' -ForegroundColor Cyan
+Write-Host ''
+Log ("Início. {0} programa(s) na lista." -f $programas.Count)
+
+# 1. Esperar a internet (até 30 minutos)
+$limite = (Get-Date).AddMinutes(30); $avisou = $false
+while ($true) {
+    $ok = $false
+    try { $r = Invoke-WebRequest -Uri 'https://cdn.winget.microsoft.com/cache/source.msix' -Method Head -UseBasicParsing -TimeoutSec 15; $ok = $r.StatusCode -lt 400 } catch { }
+    if ($ok) { break }
+    if ((Get-Date) -gt $limite) { Log 'Sem internet depois de 30 minutos. Instale os programas depois pelo EJC Toolbox.' 'Red'; Read-Host 'Aperte Enter para fechar'; exit 1 }
+    if (-not $avisou) { Log 'Esperando a internet... (conecte o cabo ou o Wi-Fi)' 'Yellow'; $avisou = $true }
+    Start-Sleep -Seconds 10
+}
+Log 'Internet OK.'
+
+# 2. Esperar o winget ficar pronto (o Windows registra o "Instalador de Aplicativo" nos primeiros minutos)
+function Find-Winget {
+    $c = Get-Command winget.exe -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    $p = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $p) { return $p }
+    return $null
+}
+$winget = Find-Winget
+$limite = (Get-Date).AddMinutes(20); $tentouRegistrar = $false
+while (-not $winget) {
+    if (-not $tentouRegistrar) {
+        Log 'Esperando o winget (Instalador de Aplicativo) ficar pronto...' 'Yellow'
+        try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch { }
+        $tentouRegistrar = $true
+    }
+    if ((Get-Date) -gt $limite) { Log 'O winget não ficou pronto em 20 minutos. Atualize o "Instalador de Aplicativo" na Microsoft Store e instale os programas pelo EJC Toolbox.' 'Red'; Read-Host 'Aperte Enter para fechar'; exit 1 }
+    Start-Sleep -Seconds 15
+    $winget = Find-Winget
+}
+Log "winget encontrado: $winget"
+& $winget source update --disable-interactivity 2>&1 | Out-Null
+
+# 3. Instalar um por um (com uma segunda tentativa)
+$okCodigos = @(0, -1978335189, -1978335135)   # 0 / nada novo / já instalado
+$falhas = @()
+$n = 0
+foreach ($p in $programas) {
+    $n++
+    $fonte, $id, $nome = $p
+    Log ("[{0}/{1}] {2}..." -f $n, $programas.Count, $nome) 'White'
+    $args1 = @('install', '--id', $id, '--exact', '--source', $fonte, '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+    if ($fonte -eq 'winget') { $args1 += @('--silent', '--scope', 'machine') }
+    if ($Simular) { $args1 = @('show', '--id', $id, '--exact', '--source', $fonte, '--accept-source-agreements', '--disable-interactivity') }
+    $cod = $null
+    foreach ($tentativa in 1, 2) {
+        & $winget @args1 2>&1 | Out-Null
+        $cod = $LASTEXITCODE
+        # Alguns pacotes não aceitam "--scope machine": tenta de novo sem ele
+        if ($cod -notin $okCodigos -and $args1 -contains '--scope') { $args1 = @($args1 | Where-Object { $_ -ne '--scope' -and $_ -ne 'machine' }); continue }
+        if ($cod -in $okCodigos) { break }
+        Start-Sleep -Seconds 20
+    }
+    if ($cod -in $okCodigos) { Log "    OK" 'Green' }
+    else { Log ("    Não deu certo (código {0}: 0x{1:X8})" -f $cod, $cod) 'Red'; $falhas += $nome }
+}
+
+Write-Host ''
+if ($falhas.Count) {
+    Log ("Terminou. {0} de {1} instalados. Não instalados: {2}" -f ($programas.Count - $falhas.Count), $programas.Count, ($falhas -join ', ')) 'Yellow'
+    Log 'Tente instalar esses de novo pelo EJC Toolbox (aba Instalar programas).' 'Yellow'
+} else {
+    Log ("Terminou. Todos os {0} programas foram instalados." -f $programas.Count) 'Green'
+}
+Write-Host "Registro completo em $log"
+Read-Host 'Aperte Enter para fechar'
+'@
+    return $corpo.Replace('#LISTA#', $lista)
 }
 
 # ---------------- Registro da imagem (offline) ----------------
@@ -237,6 +363,7 @@ function New-IsoPersonalizada {
         [Parameter(Mandatory)][int]$Indice,
         [Parameter(Mandatory)][string]$PastaTrabalho,
         [string[]]$RemoverApps = @(),
+        [string[]]$Programas = @(),
         [bool]$AplicarTweaks = $false,
         [string]$ContaLocal = '',
         [bool]$PularRequisitos = $false,
@@ -299,12 +426,20 @@ function New-IsoPersonalizada {
             $prov = @(Get-AppxProvisionedPackage -Path $pMontagem -ErrorAction Stop)
             foreach ($padrao in $RemoverApps) {
                 foreach ($p in @($prov | Where-Object { $_.DisplayName -like $padrao })) {
+                    if (Test-AppProtegido $p.DisplayName) { Write-Log "    Fica (protegido: Store, winget e bibliotecas): $($p.DisplayName)"; continue }
                     try {
                         Remove-AppxProvisionedPackage -Path $pMontagem -PackageName $p.PackageName -ErrorAction Stop | Out-Null
                         Write-Log "    Removido: $($p.DisplayName)"
                     } catch { Write-Log "    Não removido: $($p.DisplayName) ($($_.Exception.Message))" }
                 }
             }
+        }
+        if ($Programas.Count) {
+            # Script que instala os programas pelo winget no primeiro login (chamado pelo autounattend.xml)
+            $pScripts = Join-Path $pMontagem 'Windows\Setup\Scripts'
+            New-Item -ItemType Directory -Path $pScripts -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $pScripts 'EJC-Programas.ps1'), (New-ScriptProgramas $Programas), (New-Object Text.UTF8Encoding $true))
+            Write-Log ('{0} programa(s) serão instalados pelo winget no primeiro login: {1}' -f $Programas.Count, (($Programas | ForEach-Object { ($_ -split '\|', 3)[2] }) -join ', '))
         }
         if ($AplicarTweaks -or $ContaLocal) {
             Mount-ColmeiasImagem $pMontagem
@@ -324,8 +459,8 @@ function New-IsoPersonalizada {
         Remove-Item -LiteralPath $pTemp -Recurse -Force -ErrorAction SilentlyContinue
 
         $xml = Join-Path $pIso 'autounattend.xml'
-        if ($PularRequisitos -or $ContaLocal) {
-            [IO.File]::WriteAllText($xml, (New-Autounattend $PularRequisitos $ContaLocal), (New-Object Text.UTF8Encoding $false))
+        if ($PularRequisitos -or $ContaLocal -or $Programas.Count) {
+            [IO.File]::WriteAllText($xml, (New-Autounattend $PularRequisitos $ContaLocal ([bool]$Programas.Count)), (New-Object Text.UTF8Encoding $false))
             Write-Log 'Arquivo de respostas autounattend.xml criado.'
         }
 

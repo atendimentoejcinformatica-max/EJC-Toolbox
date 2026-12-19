@@ -391,8 +391,12 @@ Write-Log "EJC Toolbox $Versao - $($Info.Nome) $($Info.Edicao) $($Info.Versao) (
               <StackPanel>
                 <TextBlock Style="{StaticResource Secao}" Text="3. Personalizar"/>
                 <CheckBox x:Name="chkIsoApps" IsChecked="True" Margin="0,0,0,10">
-                  <StackPanel><TextBlock Text="Tirar os apps de fábrica" FontWeight="SemiBold"/>
-                  <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Text="Os mesmos marcados como recomendados na aba Remover apps (Notícias, Clima, Solitaire, Clipchamp, Teams...)."/></StackPanel>
+                  <StackPanel><TextBlock Text="Tirar os apps de fábrica, igual a este PC" FontWeight="SemiBold"/>
+                  <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Text="Saem da ISO os apps que você já removeu deste PC e os que estiverem marcados na aba Remover apps. A Microsoft Store e o Instalador de Aplicativo (winget) ficam sempre, para dar para baixar de novo qualquer app."/></StackPanel>
+                </CheckBox>
+                <CheckBox x:Name="chkIsoProgramas" IsChecked="True" Margin="0,0,0,10">
+                  <StackPanel><TextBlock Text="Instalar os meus programas no primeiro login" FontWeight="SemiBold"/>
+                  <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Text="Os programas com a etiqueta INSTALADO e os marcados na aba Instalar programas são instalados pelo winget logo depois do primeiro login no Windows novo. Precisa de internet nessa hora."/></StackPanel>
                 </CheckBox>
                 <CheckBox x:Name="chkIsoTweaks" IsChecked="True" Margin="0,0,0,10">
                   <StackPanel><TextBlock Text="Já vir com os tweaks recomendados" FontWeight="SemiBold"/>
@@ -528,6 +532,7 @@ function New-ItemMarcavel($Item, [string]$Nome, [string]$Desc, [object[]]$Etique
 # ================= Tarefas em segundo plano =================
 # O trabalho pesado roda num "runspace" separado, para a janela não travar.
 $script:Tarefa = $null
+$script:FilaTarefas = New-Object System.Collections.Generic.List[hashtable]
 $script:BotoesAcao = @($ui.btnInstalar, $ui.btnDesinstalar, $ui.btnAtualizarTudo, $ui.btnTwAplicar, $ui.btnTwDesfazer,
                        $ui.btnWUAplicar, $ui.btnWULimparCache, $ui.btnApRemover, $ui.btnApRecarregar,
                        $ui.btnIsoCriar, $ui.btnIsoHash, $ui.btnIsoEscolher)
@@ -539,8 +544,20 @@ function Set-Ocupado([bool]$Sim) {
 }
 
 function Start-Tarefa {
-    param([string]$Titulo, [scriptblock]$Codigo, [hashtable]$Argumentos = @{}, [scriptblock]$AoTerminar, [switch]$SomenteLeitura)
-    if ($script:Tarefa) { Show-Msg 'Espere a tarefa atual terminar.' | Out-Null; return }
+    param([string]$Titulo, [scriptblock]$Codigo, [hashtable]$Argumentos = @{}, [scriptblock]$AoTerminar, [switch]$SomenteLeitura,
+          [int]$LimiteSegundos = 0)
+    if ($script:Tarefa) {
+        # Consultas (só leitura) esperam na fila e rodam assim que a tarefa atual terminar.
+        # Antes eram recusadas e a tela ficava "Procurando..." para sempre.
+        if ($SomenteLeitura) {
+            $iguais = @($script:FilaTarefas | Where-Object { $_.Titulo -eq $Titulo })
+            foreach ($x in $iguais) { [void]$script:FilaTarefas.Remove($x) }
+            $script:FilaTarefas.Add(@{ Titulo = $Titulo; Codigo = $Codigo; Argumentos = $Argumentos; AoTerminar = $AoTerminar
+                                       SomenteLeitura = $true; LimiteSegundos = $LimiteSegundos })
+            return
+        }
+        Show-Msg 'Espere a tarefa atual terminar.' | Out-Null; return
+    }
     $ui.txtStatus.Text = "$Titulo..."
     if ($Teste -and -not $SomenteLeitura) {
         Write-Log "$Titulo (MODO TESTE: nada foi alterado)"
@@ -561,7 +578,15 @@ function Start-Tarefa {
         try { & $sb @argumentos }
         catch { Write-Log "ERRO: $($_.Exception.Message)"; [pscustomobject]@{ ErroEJC = $_.Exception.Message } }
     }).AddArgument($global:EJCSync).AddArgument($Raiz).AddArgument($Modulos).AddArgument($Codigo.ToString()).AddArgument($Argumentos)
-    $script:Tarefa = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); AoTerminar = $AoTerminar; Titulo = $Titulo }
+    $script:Tarefa = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); AoTerminar = $AoTerminar; Titulo = $Titulo
+                        Inicio = [DateTime]::Now; LimiteSegundos = $LimiteSegundos }
+}
+
+# Começa a próxima consulta que estava esperando na fila
+function Start-ProximaDaFila {
+    if ($script:Tarefa -or -not $script:FilaTarefas.Count) { return }
+    $p = $script:FilaTarefas[0]; $script:FilaTarefas.RemoveAt(0)
+    Start-Tarefa @p
 }
 
 $timer = New-Object Windows.Threading.DispatcherTimer
@@ -574,18 +599,31 @@ $timer.Add_Tick({
     if (-not $t) { return }
     if ($global:EJCSync.Progresso) { $ui.txtStatus.Text = $global:EJCSync.Progresso }
     if ($global:EJCSync.Porcento -ge 0) { $ui.barra.IsIndeterminate = $false; $ui.barra.Value = $global:EJCSync.Porcento }
+    if (-not $t.Handle.IsCompleted -and $t.LimiteSegundos -gt 0 -and ([DateTime]::Now - $t.Inicio).TotalSeconds -gt $t.LimiteSegundos) {
+        # Demorou demais: abandona a tarefa (sem esperar por ela) e avisa na tela em vez de ficar procurando para sempre
+        $msg = "$($t.Titulo): não respondeu em $($t.LimiteSegundos) segundos."
+        Write-Log "ERRO: $msg"
+        try { [void]$t.PS.BeginStop($null, $null) } catch { }
+        $script:Tarefa = $null
+        Set-Ocupado $false
+        if ($t.AoTerminar) { try { & $t.AoTerminar $null $msg } catch { Write-Log "ERRO: $($_.Exception.Message)" } }
+        Start-ProximaDaFila
+        return
+    }
     if ($t.Handle.IsCompleted) {
-        $res = $null
-        try { $res = $t.PS.EndInvoke($t.Handle) } catch { Write-Log "ERRO: $($_.Exception.Message)" }
+        $res = $null; $falha = $null
+        try { $res = $t.PS.EndInvoke($t.Handle) } catch { $falha = $_.Exception.Message; Write-Log "ERRO: $falha" }
         foreach ($e in $t.PS.Streams.Error) { Write-Log "ERRO: $e" }
         $t.PS.Dispose(); $t.RS.Close()
         $script:Tarefa = $null
         Set-Ocupado $false
         $erro = @($res | Where-Object { $_ -and $_.PSObject.Properties['ErroEJC'] }) | Select-Object -First 1
+        if ($erro) { $falha = $erro.ErroEJC }
         if ($t.AoTerminar) {
-            try { & $t.AoTerminar $res $(if ($erro) { $erro.ErroEJC } else { $null }) }
+            try { & $t.AoTerminar $res $falha }
             catch { Write-Log "ERRO: $($_.Exception.Message)" }
         }
+        Start-ProximaDaFila
     }
 })
 $timer.Start()
@@ -633,7 +671,7 @@ function Update-Instalados {
         $ui.txtStatus.Text = 'winget não encontrado: atualize o "Instalador de Aplicativo" na Microsoft Store.'
         return
     }
-    Start-Tarefa 'Verificando os programas instalados' -SomenteLeitura -Codigo { ,(Get-IdsInstalados) } -AoTerminar {
+    Start-Tarefa 'Verificando os programas instalados' -SomenteLeitura -LimiteSegundos 120 -Codigo { ,(Get-IdsInstalados) } -AoTerminar {
         param($res)
         $ids = $res | Where-Object { $_ -is [System.Collections.Generic.HashSet[string]] } | Select-Object -First 1
         if (-not $ids) { $ids = @($res | ForEach-Object { $_ }) }
@@ -807,6 +845,7 @@ $ui.btnWUAbrir.Add_Click({ Start-Process 'ms-settings:windowsupdate' })
 
 # ================= Aba REMOVER APPS =================
 $script:ChecksApps = New-Object System.Collections.Generic.List[object]
+$script:AppsDestePC = $null   # última lista de apps lida deste PC (usada pelo Criador de ISO)
 function Show-Apps($Lista) {
     $ui.wrapApps.Children.Clear(); $script:ChecksApps.Clear()
     if (-not @($Lista).Count) {
@@ -829,7 +868,19 @@ function Update-Apps {
     $t = New-Object Windows.Controls.TextBlock
     $t.Text = 'Procurando os apps instalados...'; $t.Foreground = Get-Cor '#8DA2C4'
     $ui.wrapApps.Children.Clear(); [void]$ui.wrapApps.Children.Add($t)
-    Start-Tarefa 'Procurando os apps instalados' -SomenteLeitura -Codigo { Get-AppsInstalados } -AoTerminar { param($res) Show-Apps @($res | Where-Object { $_ -and $_.Padrao }) }
+    Start-Tarefa 'Procurando os apps instalados' -SomenteLeitura -LimiteSegundos 90 -Codigo { Get-AppsInstalados } -AoTerminar {
+        param($res, $erro)
+        if ($erro) { Show-ErroApps $erro; return }
+        $script:AppsDestePC = @($res | Where-Object { $_ -and $_.Padrao })
+        Show-Apps $script:AppsDestePC
+    }
+}
+function Show-ErroApps([string]$Erro) {
+    $ui.wrapApps.Children.Clear(); $script:ChecksApps.Clear()
+    $t = New-Object Windows.Controls.TextBlock
+    $t.Text = "Não foi possível listar os apps instalados.`n`n$Erro`n`nClique em ""Atualizar a lista"" para tentar de novo. Os detalhes ficam no registro (botão ""Mostrar registro"")."
+    $t.TextWrapping = 'Wrap'; $t.Foreground = Get-Cor '#FF8A80'; $t.MaxWidth = 700
+    [void]$ui.wrapApps.Children.Add($t)
 }
 $ui.btnApRecomendados.Add_Click({ foreach ($x in $script:ChecksApps) { $x.Check.IsChecked = [bool]$x.App.Rec } })
 $ui.btnApTodos.Add_Click({ foreach ($x in $script:ChecksApps) { $x.Check.IsChecked = $true } })
@@ -916,23 +967,42 @@ $ui.btnIsoCriar.Add_Click({
         $pd = $script:Pendrives[$ui.cmbUsb.SelectedIndex]; $disco = $pd.Numero; $textoUsb = $pd.Texto
     }
     if (-not $saida -and $disco -lt 0) { Show-Msg 'Marque pelo menos uma opção no passo 4 (arquivo .iso ou pendrive).' | Out-Null; return }
+    # Apps de fábrica: saem os que já foram removidos deste PC e os marcados na aba Remover apps
+    $apps = [string[]]@(); $nomesApps = @()
+    if ($ui.chkIsoApps.IsChecked) {
+        if ($null -eq $script:AppsDestePC) { Show-Msg 'A lista de apps deste PC ainda não carregou. Abra a aba Remover apps, espere a lista aparecer e tente de novo.' | Out-Null; return }
+        $ficam = @($script:AppsDestePC | Where-Object { $_.NoUsuario } | ForEach-Object Padrao)
+        $marcados = @($script:ChecksApps | Where-Object { $_.Check.IsChecked } | ForEach-Object { $_.App.Padrao })
+        $sel = @($script:AppsFabrica | Where-Object { $_.Padrao -notin $ficam -or $_.Padrao -in $marcados })
+        $apps = [string[]]@($sel | ForEach-Object Padrao); $nomesApps = @($sel | ForEach-Object Nome)
+    }
+    # Programas: os do catálogo instalados neste PC (etiqueta INSTALADO) e os marcados
+    $progs = [string[]]@(); $nomesProgs = @()
+    if ($ui.chkIsoProgramas.IsChecked) {
+        $sel = @($script:ChecksProg | Where-Object { $_.Check.IsChecked -or $_.Etiqueta.Visibility -eq 'Visible' } | ForEach-Object Item)
+        $progs = [string[]]@($sel | ForEach-Object { '{0}|{1}|{2}' -f $_.Fonte, $_.Id, $_.Nome }); $nomesProgs = @($sel | ForEach-Object Nome)
+    }
     $conta = if ($ui.chkIsoConta.IsChecked) { ($ui.txtConta.Text.Trim() -replace '[\\/\[\]:;|=,+*?<>"@]', '') } else { '' }
     if ($ui.chkIsoConta.IsChecked -and -not $conta) { Show-Msg 'Escreva um nome para a conta local.' | Out-Null; return }
 
     $resumo = "Edição: $($ed.Texto)"
     if ($saida) { $resumo += "`nArquivo: $saida" }
+    if ($ui.chkIsoApps.IsChecked) { $resumo += "`n`nApps que saem ($($nomesApps.Count)): $($nomesApps -join ', ')" }
+    if ($ui.chkIsoProgramas.IsChecked) {
+        $resumo += if ($nomesProgs.Count) { "`n`nProgramas instalados no primeiro login ($($nomesProgs.Count)): $($nomesProgs -join ', ')" }
+                   else { "`n`nNenhum programa: marque na aba Instalar programas os que devem ir junto." }
+    }
     if ($disco -ge 0) { $resumo += "`n`nATENÇÃO: o pendrive abaixo será APAGADO por inteiro:`n$textoUsb" }
     if ((Show-Msg "Criar o Windows 11 personalizado?`n`n$resumo" 'YesNo' $(if ($disco -ge 0) { 'Warning' } else { 'Question' })) -ne 'Yes') { return }
 
-    $apps = if ($ui.chkIsoApps.IsChecked) { [string[]]($script:AppsFabrica | Where-Object Rec | ForEach-Object Padrao) } else { [string[]]@() }
     Show-Log
     Start-Tarefa 'Criando o Windows 11 personalizado' -Argumentos @{
-        Iso = $ui.txtIso.Text; Indice = $ed.Indice; PastaTrabalho = $ui.txtTrabalho.Text.Trim(); RemoverApps = $apps
+        Iso = $ui.txtIso.Text; Indice = $ed.Indice; PastaTrabalho = $ui.txtTrabalho.Text.Trim(); RemoverApps = $apps; Programas = $progs
         AplicarTweaks = [bool]$ui.chkIsoTweaks.IsChecked; ContaLocal = $conta; PularRequisitos = [bool]$ui.chkIsoRequisitos.IsChecked
         SaidaIso = $saida; DiscoUsb = $disco
     } -Codigo {
-        param($Iso, $Indice, $PastaTrabalho, $RemoverApps, $AplicarTweaks, $ContaLocal, $PularRequisitos, $SaidaIso, $DiscoUsb)
-        New-IsoPersonalizada -Iso $Iso -Indice $Indice -PastaTrabalho $PastaTrabalho -RemoverApps $RemoverApps -AplicarTweaks $AplicarTweaks `
+        param($Iso, $Indice, $PastaTrabalho, $RemoverApps, $Programas, $AplicarTweaks, $ContaLocal, $PularRequisitos, $SaidaIso, $DiscoUsb)
+        New-IsoPersonalizada -Iso $Iso -Indice $Indice -PastaTrabalho $PastaTrabalho -RemoverApps $RemoverApps -Programas $Programas -AplicarTweaks $AplicarTweaks `
             -ContaLocal $ContaLocal -PularRequisitos $PularRequisitos -SaidaIso $SaidaIso -DiscoUsb $DiscoUsb
     } -AoTerminar {
         param($res, $erro)

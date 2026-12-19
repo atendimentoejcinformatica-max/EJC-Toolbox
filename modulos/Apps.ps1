@@ -76,9 +76,25 @@ $script:AppsFabrica = @(
     ,@('*Duolingo*', 'Duolingo (pré-instalado)', $true, 'Atalho do Duolingo.')
 ) | ForEach-Object { [pscustomobject]@{ Padrao = $_[0]; Nome = $_[1]; Rec = $_[2]; Desc = $_[3] } }
 
+# Trava de segurança: estes pacotes NUNCA são removidos, nem do PC nem da ISO, mesmo que algum padrão da lista os pegue.
+# Sem a Store não dá para baixar de novo os apps removidos; sem o Instalador de Aplicativo não existe winget
+# (e a instalação dos programas no primeiro login da ISO quebra). As bibliotecas abaixo são usadas por eles.
+$script:AppsProtegidos = @(
+    'Microsoft.WindowsStore', 'Microsoft.StorePurchaseApp', 'Microsoft.DesktopAppInstaller',
+    'Microsoft.VCLibs*', 'Microsoft.UI.Xaml*', 'Microsoft.NET.Native*', 'Microsoft.WindowsAppRuntime*',
+    'Microsoft.Services.Store.Engagement', 'Microsoft.SecHealthUI', 'Microsoft.WindowsNotepad', 'Microsoft.Paint',
+    'Microsoft.ScreenSketch', 'Microsoft.WindowsCalculator', 'Microsoft.Windows.Photos', 'Microsoft.*ImageExtension*',
+    'Microsoft.*VideoExtension*'
+)
+function Test-AppProtegido([string]$Nome) {
+    foreach ($p in $script:AppsProtegidos) { if ($Nome -like $p) { return $true } }
+    return $false
+}
+
 # Devolve os apps da lista que estão instalados (para o usuário atual ou como "provisionado" para novos usuários)
 function Get-AppsInstalados {
-    $usuario = @(Get-AppxPackage -ErrorAction SilentlyContinue)
+    # Se falhar, o erro sobe e aparece na tela (antes era escondido e a lista vinha vazia)
+    $usuario = @(Get-AppxPackage -ErrorAction Stop)
     $prov = @()
     try { $prov = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop) } catch { }
     $res = foreach ($a in $script:AppsFabrica) {
@@ -110,10 +126,11 @@ function Remove-AppsFabrica {
                        else { @(Get-AppxPackage -Name $padrao -ErrorAction SilentlyContinue) }
             foreach ($p in $pacotes) {
                 if ($p.NonRemovable) { Write-Log "    $($p.Name) é protegido pelo Windows e não pode ser removido."; continue }
+                if (Test-AppProtegido $p.Name) { Write-Log "    $($p.Name) fica: é protegido pelo EJC Toolbox (Store, winget e bibliotecas)."; continue }
                 if ($TodosUsuarios) { Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop }
                 else { Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop }
             }
-            foreach ($p in @($prov | Where-Object { $_.DisplayName -like $padrao })) {
+            foreach ($p in @($prov | Where-Object { $_.DisplayName -like $padrao -and -not (Test-AppProtegido $_.DisplayName) })) {
                 Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName -ErrorAction Stop | Out-Null
                 Write-Log '    Removido também para novos usuários.'
             }
