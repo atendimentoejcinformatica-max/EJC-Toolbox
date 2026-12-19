@@ -391,7 +391,7 @@ Write-Log "EJC Toolbox $Versao - $($Info.Nome) $($Info.Edicao) $($Info.Versao) (
               <StackPanel>
                 <TextBlock Style="{StaticResource Secao}" Text="3. Personalizar"/>
                 <TextBlock Text="Apps do Windows que saem da ISO" FontWeight="SemiBold" FontSize="14"/>
-                <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Margin="0,2,0,8" Text="Marque o que deve sair. Vem pré-marcado igual a este PC (o que você já removeu daqui), mas você pode mudar qualquer item. Se um app marcado não existir na ISO, ele é ignorado. A Microsoft Store, o Instalador de Aplicativo (winget), as bibliotecas deles, Bloco de Notas, Paint, Calculadora, Fotos, Captura e Segurança do Windows ficam sempre e não aparecem aqui."/>
+                <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Margin="0,2,0,8" Text="Começa tudo desmarcado: marque o que deve sair. O botão &quot;Igual a este PC&quot; marca os que você já removeu daqui. Se um app marcado não existir na ISO, ele é ignorado. A Microsoft Store, o Instalador de Aplicativo (winget), as bibliotecas deles, Bloco de Notas, Paint, Calculadora, Fotos, Captura e Segurança do Windows ficam sempre e não aparecem aqui."/>
                 <WrapPanel Margin="0,0,0,8">
                   <Button x:Name="btnIsoAppsPC" Style="{StaticResource BotaoContorno}" Content="Igual a este PC"/>
                   <Button x:Name="btnIsoAppsRec" Style="{StaticResource BotaoContorno}" Content="Só os recomendados"/>
@@ -404,7 +404,7 @@ Write-Log "EJC Toolbox $Versao - $($Info.Nome) $($Info.Edicao) $($Info.Versao) (
                 </Border>
 
                 <TextBlock Text="Programas instalados pelo winget no primeiro login" FontWeight="SemiBold" FontSize="14"/>
-                <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Margin="0,2,0,8" Text="Marque o que deve ser instalado logo depois do primeiro login no Windows novo (precisa de internet nessa hora). Vem pré-marcado com os programas instalados neste PC e os marcados na aba Instalar programas, mas você pode mudar qualquer item."/>
+                <TextBlock Foreground="#8DA2C4" TextWrapping="Wrap" Margin="0,2,0,8" Text="Marque o que deve ser instalado logo depois do primeiro login no Windows novo (precisa de internet nessa hora). Começa tudo desmarcado. O botão &quot;Igual a este PC&quot; marca os instalados neste PC e os marcados na aba Instalar programas."/>
                 <WrapPanel Margin="0,0,0,8">
                   <Button x:Name="btnIsoProgsPC" Style="{StaticResource BotaoContorno}" Content="Igual a este PC"/>
                   <Button x:Name="btnIsoProgsNenhum" Style="{StaticResource BotaoContorno}" Content="Desmarcar todos"/>
@@ -694,7 +694,6 @@ function Update-Instalados {
         foreach ($x in $script:ChecksProg) {
             $x.Etiqueta.Visibility = if ($ids -contains $x.Item.Id) { 'Visible' } else { 'Collapsed' }
         }
-        if (-not $script:IsoProgsMexido) { Set-IsoProgsIgualPC }
     }
 }
 
@@ -890,7 +889,6 @@ function Update-Apps {
         if ($erro) { Show-ErroApps $erro; return }
         $script:AppsDestePC = @($res | Where-Object { $_ -and $_.Padrao })
         Show-Apps $script:AppsDestePC
-        if (-not $script:IsoAppsMexido) { Set-IsoAppsIgualPC -Automatico }
     }
 }
 function Show-ErroApps([string]$Erro) {
@@ -981,7 +979,7 @@ function Update-ContaIso {
 }
 foreach ($a in ($script:AppsFabrica | Where-Object { -not (Test-AppProtegido $_.Padrao) } | Sort-Object @{ e = { -not $_.Rec } }, Nome)) {
     $c = New-ItemMarcavel $a $a.Nome $a.Desc
-    $c.Width = 250; $c.Margin = '0,0,14,10'; $c.IsChecked = [bool]$a.Rec
+    $c.Width = 250; $c.Margin = '0,0,14,10'; $c.IsChecked = $false
     $c.Add_Checked({ if (-not $script:IsoAplicando) { $script:IsoAppsMexido = $true }; Update-ContaIso })
     $c.Add_Unchecked({ if (-not $script:IsoAplicando) { $script:IsoAppsMexido = $true }; Update-ContaIso })
     [void]$ui.wrapIsoApps.Children.Add($c)
