@@ -4,8 +4,6 @@ Caixa de ferramentas gratuita para **Windows 10 e Windows 11**, do canal **EJC I
 
 Num programa só: instalar vários programas de uma vez, ajustes de privacidade e desempenho, controle do Windows Update, remoção dos apps que vêm de fábrica e criação de um Windows 11 personalizado a partir da ISO oficial da Microsoft.
 
-> Versão 1.1, **ainda em teste**. Use primeiro numa máquina de testes (veja "Como testar" abaixo).
-
 ## Como abrir
 
 1. Clique duas vezes em **EJC Toolbox.exe**.
@@ -91,39 +89,6 @@ Cria um Windows 11 personalizado a partir da **ISO oficial** da Microsoft.
 Precisa de 25 GB livres e leva de 20 a 60 minutos. Para gerar o arquivo .ISO, o programa instala na primeira vez as Ferramentas de Implantação do **Windows ADK** (da Microsoft, pelo winget).
 
 O programa **não baixa nem distribui o Windows** e **não mexe na ativação**: cada PC continua usando a própria licença.
-
-## Como testar numa máquina virtual (VMware)
-
-O jeito seguro de experimentar é numa máquina virtual, que não mexe no seu PC.
-
-1. Baixe a ISO oficial do Windows 11 (passo 1 da aba Criador de ISO acima).
-2. No VMware Workstation: **File > New Virtual Machine > Typical**, escolha a ISO e o sistema **Windows 11 x64**. Dê 4 GB de memória e 64 GB de disco. Na tela de criptografia, escolha **Only the files needed to support a TPM are encrypted** e crie uma senha (o Windows 11 exige TPM).
-3. Instale o Windows. Não precisa ativar para testar.
-4. Instale o **VMware Tools** (menu VM > Install VMware Tools) para poder copiar arquivos para dentro da máquina virtual.
-5. Antes de testar, tire um **snapshot** (VM > Snapshot > Take Snapshot). Se algo der errado, você volta a máquina exatamente para esse ponto.
-6. Copie a pasta **EJC-Toolbox** (ou o `EJC-Toolbox.zip`, depois extraia) para a Área de Trabalho da máquina virtual.
-7. Clique duas vezes em **Testar na maquina de testes.bat**, responda **S** e clique em **Sim**.
-
-O teste automático aplica e desfaz cada tweak e confere se tudo voltou **exatamente** ao valor original. Depois testa os 4 modos do Windows Update, remove e reinstala a Paciência, instala e desinstala o SumatraPDF e cria um ponto de restauração. No fim abre o **relatório** (pasta "Teste EJC Toolbox" na Área de Trabalho). Cada linha diz **OK** ou **FALHA**.
-
-Depois, abra o **EJC Toolbox.exe** na máquina virtual e teste as abas à mão, principalmente o **Criador de ISO**, que não tem teste automático.
-
-## O que já foi testado (16/12/2026, Windows 11 Pro 26H2, build 26300)
-
-| Parte | Resultado |
-|---|---|
-| 27 tweaks | Aplicaram, ficaram ATIVOS e, ao desfazer, voltaram **exatamente** ao valor original |
-| Efeitos visuais | Aplicou e desfez certo. A etiqueta ATIVO não aparecia (erro na conferência, já corrigido; falta confirmar) |
-| Widgets | **Falhou**: o Windows negou a gravação da política. Foi colocado um segundo caminho de gravação; falta testar na VM |
-| Limpar temporários | Testado numa pasta falsa (não apagou temporários de verdade) |
-| Windows Update | Só segurança, Pausar, Desativar e Padrão funcionaram; o Padrão devolveu exatamente os valores originais |
-| Remover apps | Removeu a Paciência; a reinstalação automática pela loja falhou (o teste agora reinstala pelos arquivos do Windows; falta confirmar) |
-| Instalar programas | Instalou o SumatraPDF. Desinstalar falhou porque ele foi instalado "só para o usuário"; agora o programa instala para o computador todo quando possível (falta confirmar) |
-| Ponto de restauração | Criado |
-| Visual das 5 abas | Conferido em modo teste |
-| Edge quieto e Remover OneDrive | **Ainda não testados** (acrescentados depois do teste; o teste automático já inclui os dois) |
-| Botão Marcar todos e apps novos da lista (Câmera, Terminal, Widgets...) | **Ainda não testados** |
-| Criador de ISO | **Ainda não testado** (precisa da ISO oficial e de uma máquina virtual) |
 
 ## Para quem mexe no código
 
